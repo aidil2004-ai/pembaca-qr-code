@@ -142,13 +142,23 @@ header .brand { flex: 1; min-width: 0; }
 .tips { margin: 6px 0 0; padding-left: 18px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
 
 .hist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.hist button {
+.hist li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; animation: rise .35s both; }
+.hist .open {
   width: 100%; text-align: left; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center;
   font: 400 13px/1.4 var(--font-mono); color: var(--ink); background: var(--code-bg); border: 1px solid transparent; border-radius: 9px; padding: 9px 11px; cursor: pointer;
   transition: border-color .2s, transform .15s;
 }
-.hist button:hover { border-color: var(--accent); transform: translateX(2px); }
+.hist .open:hover { border-color: var(--accent); transform: translateX(2px); }
+.hist .del {
+  width: 38px; display: grid; place-items: center; color: var(--muted); background: var(--code-bg); border: 1px solid transparent; border-radius: 9px; cursor: pointer;
+  transition: color .2s, border-color .2s, transform .15s;
+}
+.hist .del svg { width: 15px; height: 15px; }
+.hist .del:hover { color: var(--danger); border-color: var(--danger); transform: scale(1.05); }
 .hist button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hist li.out { animation: out .22s both; }
+@keyframes out { to { opacity: 0; transform: translateX(14px); } }
+.full { color: var(--danger); }
 .hist span.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hist span.h { color: var(--muted); font-family: var(--font-body); font-size: 12px; font-variant-numeric: tabular-nums; }
 .link { background: none; border: 0; color: var(--muted); font: 500 13px var(--font-body); cursor: pointer; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; }
@@ -527,25 +537,52 @@ header .brand { flex: 1; min-width: 0; }
   }
 
   /* ---------- riwayat ---------- */
-  var hist = [];
-  try { hist = JSON.parse(localStorage.getItem('pembaca-qr-riwayat') || '[]'); if (!Array.isArray(hist)) hist = []; } catch (e) { hist = []; }
-  function saveHist() { try { localStorage.setItem('pembaca-qr-riwayat', JSON.stringify(hist)); } catch (e) {} }
+  var KEY = 'pembaca-qr-riwayat', MAX = 20, hist = [];
+  var stores = [];
+  ['localStorage', 'sessionStorage'].forEach(function (n) { try { var s = window[n]; s.setItem('__t', '1'); s.removeItem('__t'); stores.push(s); } catch (e) {} });
+  function loadHist() {
+    for (var i = 0; i < stores.length; i++) {
+      try {
+        var v = JSON.parse(stores[i].getItem(KEY) || 'null');
+        if (Array.isArray(v) && v.length) {
+          return v.filter(function (h) { return h && typeof h.text === 'string'; }).slice(0, MAX);
+        }
+      } catch (e) {}
+    }
+    return [];
+  }
+  function saveHist() {
+    var json = JSON.stringify(hist);
+    stores.forEach(function (s) { try { s.setItem(KEY, json); } catch (e) {} });
+  }
+  hist = loadHist();
+  var TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
   function renderHist() {
     histBox.replaceChildren();
     hist.forEach(function (h) {
-      var li = el('li'), b = el('button'); b.type = 'button';
+      var li = el('li'), b = el('button', 'open'); b.type = 'button';
       b.appendChild(el('span', 't', h.text.replace(/\s+/g, ' ')));
       b.appendChild(el('span', 'h', new Date(h.at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })));
       b.addEventListener('click', function () { showResult(h.text); setStatus('Menampilkan hasil dari riwayat.', 'ok'); });
-      li.appendChild(b); histBox.appendChild(li);
+      var d = el('button', 'del'); d.type = 'button'; d.innerHTML = TRASH;
+      d.setAttribute('aria-label', 'Hapus dari riwayat'); d.title = 'Hapus';
+      d.addEventListener('click', function () {
+        li.classList.add('out');
+        setTimeout(function () { hist = hist.filter(function (x) { return x !== h; }); saveHist(); renderHist(); }, 200);
+      });
+      li.appendChild(b); li.appendChild(d); histBox.appendChild(li);
     });
-    histEmpty.hidden = hist.length > 0;
+    histEmpty.hidden = hist.length > 0 && hist.length < MAX;
+    histEmpty.classList.toggle('full', hist.length >= MAX);
+    histEmpty.textContent = hist.length >= MAX ? 'Riwayat penuh (' + MAX + '). Hapus salah satu agar hasil baru bisa disimpan.' : 'Hasil pindai terakhir muncul di sini.';
     clearBtn.hidden = hist.length === 0;
   }
   function addHist(text) {
-    hist = hist.filter(function (h) { return h.text !== text; });
-    hist.unshift({ text: text, at: Date.now() });
-    hist = hist.slice(0, 6); saveHist(); renderHist();
+    var same = hist.filter(function (h) { return h.text === text; })[0];
+    if (same) { hist = [same].concat(hist.filter(function (h) { return h !== same; })); same.at = Date.now(); }
+    else if (hist.length >= MAX) return false;
+    else hist.unshift({ text: text.slice(0, 4000), at: Date.now() });
+    saveHist(); renderHist(); return true;
   }
   clearBtn.addEventListener('click', function () { hist = []; saveHist(); renderHist(); });
   renderHist();
@@ -593,8 +630,9 @@ header .brand { flex: 1; min-width: 0; }
       stage.classList.remove('scanning');
       if (found) {
         drawHit(found.points, cw, ch);
-        showResult(found.text); addHist(found.text);
-        setStatus('Kode QR berhasil dibaca.', 'ok');
+        showResult(found.text);
+        var saved = addHist(found.text);
+        setStatus(saved ? 'Kode QR berhasil dibaca.' : 'Kode QR berhasil dibaca, tapi riwayat penuh. Hapus salah satu untuk menyimpan.', 'ok');
       } else {
         showFail();
         setStatus('Kode QR tidak ditemukan.', 'err');
